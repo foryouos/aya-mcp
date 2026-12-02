@@ -10,7 +10,6 @@ import { File } from './file'
 import { Layout } from './layout'
 import { Mcp } from './mcp'
 import { installPackages, setMainStore } from '../../lib/util'
-import { setMemStore } from 'share/renderer/lib/util'
 import isEmpty from 'licia/isEmpty'
 import { IDevice } from 'common/types'
 
@@ -77,6 +76,32 @@ class Store extends BaseStore {
       installPackages(this.device.id, [openFile])
     }
   }
+  // 直接用主进程推送的快照更新，避免"设备已拔掉但下拉框还在"的陈旧状态
+  applyDevices = (devices: IDevice[]) => {
+    runInAction(() => {
+      this.devices = devices
+    })
+
+    if (isEmpty(devices)) {
+      if (this.device) {
+        this.selectDevice(null)
+      }
+      return
+    }
+
+    const current = this.device
+      ? find(devices, ({ id }) => id === this.device!.id)
+      : null
+    if (current) {
+      // 只更新对象引用，保留用户当前选择，不因为刷新跳设备
+      runInAction(() => {
+        this.device = current
+      })
+      return
+    }
+
+    this.selectDevice(devices[0])
+  }
   refreshDevices = async () => {
     let devices: IDevice[]
     try {
@@ -85,27 +110,10 @@ class Store extends BaseStore {
       // adb 未就绪等场景，保持现状，等待下一次 changeDevice 事件再刷新
       return
     }
-    runInAction(() => {
-      this.devices = devices
-      setMemStore('devices', devices)
-    })
-    if (!isEmpty(devices)) {
-      if (!this.device) {
-        this.selectDevice(devices[0])
-      } else {
-        const device = find(devices, ({ id }) => id === this.device!.id)
-        if (!device) {
-          this.selectDevice(devices[0])
-        }
-      }
-    } else {
-      if (this.device) {
-        this.selectDevice(null)
-      }
-    }
+    this.applyDevices(devices)
   }
   private bindEvent() {
-    main.on('changeDevice', this.refreshDevices)
+    main.on('devicesChanged', this.applyDevices)
     main.on('refreshDevices', this.refreshDevices)
     main.on('selectDevice', this.selectDevice)
     main.on('installPackage', async (path: string) => {

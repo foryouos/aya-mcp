@@ -19,6 +19,7 @@ import { useState } from 'react'
 
 export default observer(function Toolbar() {
   const [codePairModalVisible, setCodePairModalVisible] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   const { device, remoteDevices } = store
 
   const wirelessDisabled =
@@ -101,18 +102,6 @@ export default observer(function Toolbar() {
             }
           }}
         />
-        <ToolbarIcon
-          icon="delete"
-          title={t('delete')}
-          disabled={
-            !device || !isRemoteDevice(device.id) || device.type !== 'offline'
-          }
-          onClick={async () => {
-            if (device) {
-              store.removeRemoteDevice(device.id)
-            }
-          }}
-        />
         <LunaToolbarSeparator />
         <LunaToolbarInput
           keyName="filter"
@@ -123,9 +112,19 @@ export default observer(function Toolbar() {
         <ToolbarIcon
           icon="refresh"
           title={t('refresh')}
+          disabled={refreshing}
           onClick={async () => {
-            main.sendToWindow('main', 'refreshDevices')
-            notify(t('deviceRefreshed'), { icon: 'success' })
+            if (refreshing) {
+              return
+            }
+            setRefreshing(true)
+            try {
+              await main.refreshDevices()
+              notify(t('deviceRefreshed'), { icon: 'success' })
+            } catch {
+              notify(t('commonErr'), { icon: 'error' })
+            }
+            setRefreshing(false)
           }}
         />
       </LunaToolbar>

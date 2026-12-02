@@ -1,6 +1,6 @@
 import { observer } from 'mobx-react-lite'
 import Style from './Overview.module.scss'
-import { JSX, useEffect, useState } from 'react'
+import { JSX, useEffect, useRef, useState } from 'react'
 import isEmpty from 'licia/isEmpty'
 import fileSize from 'licia/fileSize'
 import types from 'licia/types'
@@ -29,25 +29,37 @@ export default observer(function Overview() {
   const [fontAdjustModalVisible, setFontAdjustModalVisible] = useState(false)
 
   const { device } = store
+  const requestId = useRef(0)
 
+  // 设备切换/掉线后清空旧信息并重新拉取，避免面板停留在上一台设备
   useEffect(() => {
-    refresh()
-  }, [])
+    setOverview({})
+    if (device) {
+      refresh()
+    }
+  }, [device?.id])
 
   async function refresh() {
-    if (!device || isLoading) {
+    if (!device) {
       return
     }
 
+    const currentRequest = ++requestId.current
     try {
       setIsLoading(true)
       const overview = await main.getOverview(device.id)
-      setOverview(overview)
+      if (currentRequest === requestId.current) {
+        setOverview(overview)
+      }
     } catch {
-      notify(t('commonErr'), { icon: 'error' })
+      if (currentRequest === requestId.current) {
+        notify(t('commonErr'), { icon: 'error' })
+      }
     }
 
-    setIsLoading(false)
+    if (currentRequest === requestId.current) {
+      setIsLoading(false)
+    }
   }
 
   let content: JSX.Element | null = null

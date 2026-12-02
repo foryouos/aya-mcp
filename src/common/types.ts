@@ -179,6 +179,8 @@ export enum TransferType {
 
 export type IpcGetFps = (deviceId: string, pkg: string) => Promise<number>
 export type IpcGetDevices = () => Promise<IDevice[]>
+// 手动强制对账：忽略详情缓存，返回最新在线设备快照
+export type IpcRefreshDevices = () => Promise<IDevice[]>
 export type IpcSetScreencastAlwaysOnTop = (alwaysOnTop: boolean) => void
 // 投屏窗口的多画面布局：等分网格 / 聚焦放大
 export type ScreencastLayout = 'grid' | 'spotlight'

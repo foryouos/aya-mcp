@@ -1,3 +1,12 @@
+## v2.2.0 (2 Dec 2026)
+
+* feat: the device list refreshes itself: adb track-devices events plus a lightweight reconciliation (5s while any window is visible, 20s when everything is hidden to the tray), so unplugged or replaced devices disappear without pressing refresh
+* feat: disconnected devices are removed from the list instead of lingering as offline rows; the old `devices.json` remote-device history is cleaned up on startup
+* fix: an offline device could keep the list stale for up to 2 minutes — waiting for `sys.boot_completed` is now a background task and no longer blocks the change notification
+* fix: the device manager no longer depends on the main window being alive; its refresh button performs a real refresh and reports failures instead of always showing success
+* perf: device details are cached for 5 minutes and only re-read for new or changed devices; reconciliations are single-flight with a 3s timeout and exponential backoff, and unchanged snapshots are not broadcast
+* fix: the overview panel follows the selected device, and remote-controller keys no longer raise unhandled errors when a device goes offline
+
 ## v2.1.9 (24 Nov 2026)
 
 * feat: serial search now locates matches instead of filtering the log: the full log stays visible, the nearest match is focused automatically, and previous/next (or Enter) navigation walks through hits with the active line, nearby context and line numbers highlighted

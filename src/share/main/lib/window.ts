@@ -211,22 +211,31 @@ export function setDefaultOptions(opts: Partial<IWinOptions>) {
   extend(defaultOptions, opts)
 }
 
+function send(win: BrowserWindow, channel: string, ...args: any[]) {
+  // 窗口正在销毁时（close 与 closed 之间）webContents 可能已经不可用，
+  // 设备列表定时广播会撞上这个窗口期，必须跳过而不是抛错
+  if (win.isDestroyed() || win.webContents.isDestroyed()) {
+    return
+  }
+  win.webContents.send(channel, ...args)
+}
+
 export function sendAll(channel: string, ...args: any[]) {
   each(wins, (win) => {
-    win.webContents.send(channel, ...args)
+    send(win, channel, ...args)
   })
 }
 
 export function sendFocused(channel: string, ...args: any[]) {
   if (focusedWin) {
-    focusedWin.webContents.send(channel, ...args)
+    send(focusedWin, channel, ...args)
   }
 }
 
 export function sendTo(name: string, channel: string, ...args: any[]) {
   const win = getWin(name)
   if (win) {
-    win.webContents.send(channel, ...args)
+    send(win, channel, ...args)
   }
 }
 

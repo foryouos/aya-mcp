@@ -1,24 +1,50 @@
-import { action, makeObservable, observable, runInAction, toJS } from 'mobx'
+import { action, makeObservable, observable, runInAction } from 'mobx'
 import BaseStore from 'share/renderer/store/BaseStore'
 import { IDevice } from 'common/types'
-import each from 'licia/each'
 import filter from 'licia/filter'
 import concat from 'licia/concat'
-import unique from 'licia/unique'
 import { isRemoteDevice } from './lib/util'
 import dataUrl from 'licia/dataUrl'
 import isStr from 'licia/isStr'
 import find from 'licia/find'
 
+/**
+ * 设备列表的结构签名：只有内容变化才更新 MobX 状态，
+ * 避免每 5s 一次的对账推送引发无意义的重渲染。
+ */
+function signatureOf(devices: IDevice[]) {
+  const parts: string[] = []
+  for (let i = 0, len = devices.length; i < len; i++) {
+    const device = devices[i]
+    parts.push(
+      [
+        device.id,
+        device.type,
+        device.name,
+        device.serialno,
+        device.androidVersion,
+        device.sdkVersion,
+        device.platform,
+        device.distro,
+        device.arch,
+      ].join('\u0001')
+    )
+  }
+  return parts.join('\u0002')
+}
+
 class Store extends BaseStore {
   filter = ''
   ip = ''
   port = ''
+  // 在线设备（主进程推送的快照，离线设备会被直接移除）
   devices: IDevice[] = []
   remoteDevices: IDevice[] = []
   screenshotWeight = 40
   device: IDevice | null = null
   screenshot: string | null = null
+  private signature = '\u0000'
+  private synced = false
   constructor() {
     super()
     makeObservable(this, {
@@ -35,7 +61,6 @@ class Store extends BaseStore {
       setFilter: action,
       selectDevice: action,
       updateDevices: action,
-      removeRemoteDevice: action,
       setScreenshotWeight: action,
     })
 
@@ -43,21 +68,24 @@ class Store extends BaseStore {
     this.bindEvent()
   }
   async init() {
-    const remoteDevices: IDevice[] = await main.getDevicesStore('remoteDevices')
     const screenshotWeight: number = await main.getDevicesStore(
       'screenshotWeight'
     )
-    runInAction(() => {
-      if (remoteDevices) {
-        this.remoteDevices = remoteDevices
-      }
-      if (screenshotWeight) {
+    if (screenshotWeight) {
+      runInAction(() => {
         this.screenshotWeight = screenshotWeight
-      }
-    })
+      })
+    }
 
-    const devices: IDevice[] = await main.getMemStore('devices')
-    this.updateDevices(devices)
+    // 首屏直接读主进程快照；期间如果已经收到推送，以推送为准
+    try {
+      const devices: IDevice[] = await main.getDevices()
+      if (!this.synced) {
+        this.updateDevices(devices)
+      }
+    } catch {
+      // adb 未就绪时保持空列表，等待推送
+    }
   }
   setIp(ip: string) {
     this.ip = ip
@@ -73,7 +101,7 @@ class Store extends BaseStore {
       const devices: IDevice[] = concat(this.devices, this.remoteDevices)
       device = find(devices, (d) => d.id === device) || null
     }
-    if (device && isRemoteDevice(device.id) && device.type === 'offline') {
+    if (device && isRemoteDevice(device.id)) {
       const [ip, port] = device.id.split(':')
       this.ip = ip
       this.port = port
@@ -82,7 +110,7 @@ class Store extends BaseStore {
 
     this.screenshot = null
     // Linux 主板没有 screencap，直接跳过，避免每次选中设备都抛一次错
-    if (device && device.type !== 'offline' && device.platform !== 'linux') {
+    if (device && device.platform !== 'linux') {
       main
         .screencap(device.id)
         .then((data) => {
@@ -97,49 +125,33 @@ class Store extends BaseStore {
     }
   }
   updateDevices(devices: IDevice[]) {
-    let remoteDevices: IDevice[] = toJS(this.remoteDevices)
-    each(remoteDevices, (device) => {
-      device.type = 'offline'
-    })
-    remoteDevices = unique(remoteDevices, (a, b) => a.serialno === b.serialno)
-    remoteDevices = unique(
-      concat(
-        remoteDevices,
-        filter(devices, (device) => isRemoteDevice(device.id))
-      ),
-      (a, b) => a.id === b.id
-    )
-    this.devices = filter(devices, (device) => !isRemoteDevice(device.id))
-
-    this.remoteDevices = remoteDevices
-    main.setDevicesStore('remoteDevices', remoteDevices)
-
-    if (this.device) {
-      const id = this.device.id
-      each(concat(remoteDevices, this.devices), (device) => {
-        if (device.id === id) {
-          this.selectDevice(device)
-        }
-      })
+    const signature = signatureOf(devices)
+    if (signature === this.signature) {
+      return
     }
-  }
-  removeRemoteDevice(id: string) {
-    this.remoteDevices = filter(this.remoteDevices, (device) => {
-      return device.id !== id
-    })
-    main.setDevicesStore('remoteDevices', toJS(this.remoteDevices))
+    this.signature = signature
+
+    this.devices = filter(devices, (device) => !isRemoteDevice(device.id))
+    this.remoteDevices = filter(devices, (device) => isRemoteDevice(device.id))
+
+    // 选中的设备掉线后直接清空，不再保留陈旧的设备对象
+    if (this.device) {
+      const current = find(devices, (device) => device.id === this.device!.id)
+      if (current) {
+        this.device = current
+      } else {
+        this.selectDevice(null)
+      }
+    }
   }
   setScreenshotWeight(weight: number) {
     this.screenshotWeight = weight
     main.setDevicesStore('screenshotWeight', weight)
   }
   private bindEvent() {
-    main.on('changeMemStore', (name, val) => {
-      switch (name) {
-        case 'devices':
-          this.updateDevices(val)
-          break
-      }
+    main.on('devicesChanged', (devices: IDevice[]) => {
+      this.synced = true
+      this.updateDevices(devices)
     })
   }
 }

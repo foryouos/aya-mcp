@@ -1,20 +1,16 @@
 import { app } from 'electron'
-import Adb, { Client, Device } from '@devicefarmer/adbkit'
-import androidDeviceList from 'android-device-list'
+import Adb, { Client } from '@devicefarmer/adbkit'
 import {
   resolveResources,
   handleEvent,
   getUserDataPath,
 } from 'share/main/lib/util'
 import map from 'licia/map'
-import types from 'licia/types'
-import filter from 'licia/filter'
 import isStrBlank from 'licia/isStrBlank'
 import trim from 'licia/trim'
 import startWith from 'licia/startWith'
 import toNum from 'licia/toNum'
 import contain from 'licia/contain'
-import * as window from 'share/main/lib/window'
 import fs from 'fs-extra'
 import { getSettingsStore } from './store'
 import isWindows from 'licia/isWindows'
@@ -36,10 +32,11 @@ import * as file from './adb/file'
 import * as fps from './adb/fps'
 import * as webview from './adb/webview'
 import * as port from './adb/port'
+import * as watcher from './adb/watcher'
+import { getMarketName } from './adb/info'
 import { getCpuLoads, getCpus, getCpuTemperature } from './adb/cpu'
 import log from 'share/common/log'
 import {
-  IDevice,
   IpcConnectDevice,
   IpcDisconnectDevice,
   IpcDumpWindowHierarchy,
@@ -62,71 +59,9 @@ const settingsStore = getSettingsStore()
 
 let client: Client
 
-export const getDevices: IpcGetDevices = async function () {
-  let devices: Device[]
-  try {
-    devices = await client.listDevices()
-  } catch (e) {
-    // adb server 可能尚未就绪（冷启动），等待后重试一次
-    logger.warn('list devices failed, retry', e)
-    await sleep(1000)
-    devices = await client.listDevices()
-  }
-  devices = filter(
-    devices,
-    (device: Device) => device.type === 'emulator' || device.type === 'device'
-  )
-
-  // 每台设备独立降级：以前用 Promise.all(...).catch(() => []) 兜底，
-  // 只要有一台设备读属性失败，整个设备列表都会变空
-  return Promise.all(
-    map(devices, async (device: Device): Promise<IDevice> => {
-      const info: IDevice = {
-        id: device.id,
-        type: device.type,
-        serialno: '',
-        name: device.id,
-        androidVersion: '',
-        sdkVersion: '',
-        platform: 'android',
-        distro: '',
-        arch: '',
-      }
-
-      try {
-        const platform = await getDevicePlatform(device.id)
-        info.platform = platform.platform
-        info.distro = platform.distro
-        info.arch = platform.arch
-
-        if (platform.platform === 'linux') {
-          // Linux 主板没有 getprop：名称/序列号改用发行版信息与主机名
-          info.name = platform.name || device.id
-          info.serialno = platform.hostname || ''
-          return info
-        }
-
-        const properties = await client.getDevice(device.id).getProperties()
-        let name = `${properties['ro.product.manufacturer']} ${properties['ro.product.model']}`
-        const marketName = getMarketName(properties)
-        if (marketName) {
-          name = marketName
-        }
-
-        info.name = name
-        info.serialno = properties['ro.serialno'] || ''
-        info.androidVersion = properties['ro.build.version.release'] || ''
-        info.sdkVersion = properties['ro.build.version.sdk'] || ''
-      } catch (err) {
-        logger.warn(
-          `read device info failed: ${device.id} ${(err as Error).message}`
-        )
-      }
-
-      return info
-    })
-  )
-}
+// 设备列表的唯一真源在 watcher：track-devices 事件 + 5s/20s 对账，
+// 这里只读缓存，避免每次调用都全量 getProperties。
+export const getDevices: IpcGetDevices = () => watcher.getDevices()
 
 export async function getOverview(deviceId: string) {
   const platform = await getDevicePlatform(deviceId)
@@ -308,52 +243,6 @@ async function getIpAndMac(deviceId: string) {
 export async function setFontScale(deviceId: string, scale: number) {
   await assertAndroid(deviceId, '字体缩放（settings put）')
   await shell(deviceId, `settings put system font_scale ${scale}`)
-}
-
-function getMarketName(properties: types.PlainObj<string>) {
-  const keys = [
-    // Oppo
-    'ro.oppo.market.name',
-    // Huawei, Honor
-    'ro.config.marketing_name',
-    // OnePlus, Realme
-    'ro.vendor.oplus.market.enname',
-    // Vivo
-    'ro.vivo.market.name',
-    // Xiaomi, Redmi
-    'ro.product.marketname',
-    // Asus
-    'ro.asus.product.mkt_name',
-  ]
-  for (let i = 0, len = keys.length; i < len; i++) {
-    const key = keys[i]
-    if (properties[key]) {
-      return properties[key]
-    }
-  }
-
-  const device = properties['ro.product.device']
-  const model = properties['ro.product.model']
-
-  // Linux 主板没有 getprop，两个字段都是 undefined；
-  // android-device-list 对非字符串入参会直接抛 TypeError
-  if (!device) {
-    return ''
-  }
-
-  let marketName = ''
-
-  const devices: any[] = androidDeviceList.getDevicesByDeviceId(device)
-  if (!isEmpty(devices)) {
-    const deviceFilter = filter(devices, (device) => device.model === model)
-    if (!isEmpty(deviceFilter)) {
-      marketName = deviceFilter[0].name
-    } else {
-      marketName = devices[0].name
-    }
-  }
-
-  return marketName
 }
 
 export async function getPerformance(deviceId: string) {
@@ -619,6 +508,8 @@ async function startWireless(deviceId: string) {
 async function restartAdbServer() {
   await client.kill()
   await client.version()
+  // adb server 刚重启时设备列表为空，主动对账一次让界面尽快恢复
+  watcher.requestRefresh('adb-restart')
 }
 
 export async function init() {
@@ -634,93 +525,6 @@ export async function init() {
   client = Adb.createClient({
     bin: getAdbPath(),
   })
-  async function track() {
-    logger.info('track devices')
-    try {
-      const tracker = await client.trackDevices()
-      tracker.on('add', (device: Device) => onDeviceChange(device))
-      tracker.on('change', (device: Device) => onDeviceChange(device))
-      tracker.on('remove', () => onDeviceChange())
-      tracker.on('error', () => {
-        logger.error('tracker error')
-      })
-      tracker.on('end', async () => {
-        logger.info('tracker end')
-        await sleep(2000)
-        track()
-      })
-    } catch (e) {
-      logger.error('track error', e)
-      // adb server 可能尚未启动（冷启动），等待后重试，否则设备列表会永远为空
-      await sleep(2000)
-      track()
-      return
-    }
-    // adb 就绪后主动通知渲染进程刷新一次设备列表，兜底启动早期的失败查询
-    setTimeout(() => window.sendAll('changeDevice'), 2000)
-  }
-  const bootWaiters: { [deviceId: string]: Promise<void> } = {}
-
-  /**
-   * 设备重启时 adb 很快就会 online，但系统服务（PackageManager / ActivityManager）
-   * 还没起来，此时刷新应用列表必然失败。
-   * 等 sys.boot_completed=1 再通知渲染进程，可以让第一次刷新就成功。
-   */
-  async function waitForBoot(deviceId: string) {
-    // 非 Android 设备没有 getprop，直接放行
-    try {
-      const platform = await getDevicePlatform(deviceId)
-      if (platform.platform !== 'android') {
-        return
-      }
-    } catch {
-      // 探测失败按 Android 处理
-    }
-
-    const deadline = Date.now() + 120 * 1000
-    while (Date.now() < deadline) {
-      try {
-        const result = await shell(deviceId, 'getprop sys.boot_completed', 5000)
-        if (trim(result) === '1') {
-          logger.info('device boot completed', deviceId)
-          return
-        }
-      } catch {
-        // 设备还在启动，命令不可用时忽略
-      }
-      await sleep(2000)
-    }
-    logger.warn('wait device boot timeout', deviceId)
-  }
-
-  function ensureBootReady(deviceId: string) {
-    if (!bootWaiters[deviceId]) {
-      bootWaiters[deviceId] = waitForBoot(deviceId).finally(() => {
-        delete bootWaiters[deviceId]
-      })
-    }
-
-    return bootWaiters[deviceId]
-  }
-
-  function onDeviceChange(device?: Device) {
-    logger.info('device change')
-    // 设备重启/断开后，设备端 AYA 服务的 socket 可能是半开的，
-    // 主动断掉，让下一次请求重新建连并重新拉起设备端服务
-    server.resetAyaClients()
-
-    if (!device || !device.id) {
-      setTimeout(() => window.sendAll('changeDevice'), 2000)
-      return
-    }
-
-    ensureBootReady(device.id).finally(() => {
-      // 稍等片刻，让系统服务稳定后再让页面刷新
-      setTimeout(() => window.sendAll('changeDevice'), 1000)
-    })
-  }
-  track()
-
   base.init(client)
   logcat.init(client)
   shellAdb.init(client)
@@ -732,8 +536,11 @@ export async function init() {
   fps.init()
   webview.init()
   port.init(client)
+  // 必须在 base.init 之后：watcher 探测设备平台时会用到 base 的 client
+  watcher.init(client)
 
   handleEvent('getDevices', getDevices)
+  handleEvent('refreshDevices', watcher.refreshDevices)
   handleEvent('getOverview', getOverview)
   handleEvent('setFontScale', setFontScale)
   handleEvent('screencap', screencap)

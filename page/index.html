@@ -55,7 +55,7 @@
             "applicationSubCategory": "Android / Linux 设备控制 · MCP 服务",
             "operatingSystem": "Windows, macOS, Linux",
             "url": "https://aya-mcp.foryouos.cn/",
-            "softwareVersion": "2.1.9",
+            "softwareVersion": "2.2.0",
             "description": "AYA MCP 在 AYA 桌面端内置一个只监听 127.0.0.1 的 MCP 服务，把 Android 设备能力做成 75 个 aya_* 工具：截图、界面层级、点击滑动、应用管理、文件传输、logcat、串口日志、WebView 调试、屏幕适配、端口映射、录屏投屏。同一台 RK3576 实测比 Python uiautomator2 快 1.7–5 倍，层级回传体积小 24 倍。也支持带 adb 的 Linux 工控主板（Debian / Ubuntu / Buildroot / Yocto），日志走 journalctl / dmesg。",
             "featureList": [
               "75 个 MCP 工具（31 只读 / 44 写）",
@@ -2250,7 +2250,7 @@ details p {
             />
             <path d="M25 36h14" stroke="#fff" stroke-width="5" stroke-linecap="round" />
           </svg>
-          AYA&nbsp;MCP <small>v2.1.9</small>
+          AYA&nbsp;MCP <small>v2.2.0</small>
         </a>
         <nav class="links" aria-label="主导航">
           <a href="#what">什么是 MCP</a>
@@ -3107,6 +3107,21 @@ details p {
               <tbody>
                 <tr>
                   <td>
+                    <code>v2.2.0</code>
+                    <span class="ver-meta">2026-12-02</span>
+                  </td>
+                  <td>
+                    <ul>
+                      <li>设备列表自动刷新：插拔、掉线、换设备都无需手动点刷新；有窗口可见时每 5 秒校正一次，全部隐藏到托盘时 20 秒一次，切回窗口或系统唤醒立即刷新。</li>
+                      <li>掉线设备直接从列表移除，不再残留为「离线」行；旧版本保存的远程设备历史记录启动时一并清理。</li>
+                      <li>修复设备掉线后列表可能最多 2 分钟不更新的问题：等待设备启动完成改为后台任务，不再阻塞掉线通知。</li>
+                      <li>设备管理器的刷新按钮改为真实刷新并如实提示失败；主窗口未打开时也能正常刷新。</li>
+                      <li>概览面板随选中设备自动切换；遥控器在设备刚掉线时给出提示，不再出现未处理的错误。</li>
+                    </ul>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
                     <code>v2.1.9</code>
                     <span class="ver-meta">2026-11-24</span>
                   </td>
@@ -3131,20 +3146,6 @@ details p {
                       <li>多设备时只有聚焦的那一路出声，切换即时生效；3 路及以上自动降档到 1024 / 30fps 保证实时性。</li>
                       <li>设备掉线 3 秒确认后自动从投屏中下线，全部掉线则关闭窗口；MCP 的 <code>aya_cast_window</code> 新增 <code>deviceIds</code> 与 <code>add</code> / <code>remove</code> / <code>focus</code> / <code>layout</code>。</li>
                       <li>修复若干稳定性问题：socket 关闭时未真正释放、设备断开后控制指令写入刷屏、暂停画面被误判为卡死、低分辨率画面填不满格子、启动失败要干等 20 秒超时。</li>
-                    </ul>
-                  </td>
-                </tr>
-                <tr>
-                  <td>
-                    <code>v2.1.7</code>
-                    <span class="ver-meta">2026-11-04</span>
-                  </td>
-                  <td>
-                    <ul>
-                      <li>应用页新增「服务」视图：列出 servicemanager / hwservicemanager 的全部服务，可按 HAL / Java / Vendor 过滤，也可按进程分组查看宿主进程的 PID / SELinux / RSS 与服务数。</li>
-                      <li>服务详情支持 dumpsys、/proc 进程信息、Binder 拓扑，并可一键抓取 debuggerd 栈与 atrace。</li>
-                      <li>性能页修复 FPS 长期为 0：SurfaceFlinger 帧延迟是环形缓冲区，改为只取末尾连续帧并由 uptime 判断是否仍在刷新；带 NPU 的主板新增负载图表。</li>
-                      <li>投屏修复画面停滞误报与提示遮挡：帧计时改用 requestVideoFrameCallback，画面恢复后自动清除提示，停滞提示缩小到右上角不再挤占画面。</li>
                     </ul>
                   </td>
                 </tr>
@@ -3207,7 +3208,7 @@ details p {
           <a href="https://aya.liriliri.io/" target="_blank" rel="noopener">AYA</a>（
           <a href="https://github.com/liriliri/aya" target="_blank" rel="noopener">github.com/liriliri/aya</a>，作者
           <b>surunzi / liriliri</b>）二次开发，遵循原项目 <b>AGPL-3.0</b> 许可证；桌面端基础能力（投屏、文件管理、日志、性能、Shell
-          等）均来自上游。文档中的工具清单与行为描述对应 AYA MCP <b>v2.1.9</b>。
+          等）均来自上游。文档中的工具清单与行为描述对应 AYA MCP <b>v2.2.0</b>。
         </div>
 
         <div class="copy-bar">

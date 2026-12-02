@@ -49,6 +49,7 @@ import {
   IpcPullFile,
   IpcPushFile,
   IpcReadDir,
+  IpcRefreshDevices,
   IpcResizeShell,
   IpcResumeLogcat,
   IpcReverse,
@@ -86,6 +87,7 @@ import { invoke } from 'share/preload/util'
 
 export default Object.assign(mainObj, {
   getDevices: invoke<IpcGetDevices>('getDevices'),
+  refreshDevices: invoke<IpcRefreshDevices>('refreshDevices'),
   getMainStore: invoke<IpcGetStore>('getMainStore'),
   setMainStore: invoke<IpcSetStore>('setMainStore'),
   getScreencastStore: invoke<IpcGetStore>('getScreencastStore'),

@@ -6,6 +6,7 @@ import { IModalProps } from 'share/common/types'
 import Style from './RemoteControllerModal.module.scss'
 import className from 'licia/className'
 import store from '../../store'
+import { notify } from 'share/renderer/lib/util'
 import { AndroidKeyCode } from '@yume-chan/scrcpy'
 
 export default observer(function RemoteControllerModal(props: IModalProps) {
@@ -14,7 +15,10 @@ export default observer(function RemoteControllerModal(props: IModalProps) {
       if (!store.device) {
         return
       }
-      main.inputKey(store.device.id, keyCode)
+      // 设备可能刚刚掉线，失败时给出提示而不是未捕获的 Promise
+      main.inputKey(store.device.id, keyCode).catch(() => {
+        notify(t('commonErr'), { icon: 'error' })
+      })
     }
   }
 

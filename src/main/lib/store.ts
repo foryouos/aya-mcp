@@ -14,9 +14,13 @@ export const getScreencastStore = memoize(function () {
 })
 
 export const getDevicesStore = memoize(function () {
-  return new FileStore(getUserDataPath('data/devices.json'), {
-    remoteDevices: [],
-  })
+  const store = new FileStore(getUserDataPath('data/devices.json'), {})
+  // 历史版本会把已配对的远程设备持久化并在列表里显示为离线行；
+  // 现在离线设备直接从列表移除，这批历史记录已经没有用处，启动时清理
+  if (store.get('remoteDevices') !== undefined) {
+    store.remove('remoteDevices')
+  }
+  return store
 })
 
 export const getSettingsStore = memoize(function () {
