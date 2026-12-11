@@ -1,9 +1,10 @@
-import { Client, Device } from '@devicefarmer/adbkit'
+import { Device } from '@devicefarmer/adbkit'
 import androidDeviceList from 'android-device-list'
 import filter from 'licia/filter'
 import isEmpty from 'licia/isEmpty'
 import types from 'licia/types'
 import { IDevice } from 'common/types'
+import { shell } from './base'
 import { getDevicePlatform } from './platform'
 
 /**
@@ -71,14 +72,27 @@ export function createDeviceInfo(device: Device): IDevice {
   }
 }
 
+// getprop 每行形如 [ro.product.model]: [Pixel 8]，与 adbkit getProperties 的输出一致
+const RE_KEYVAL = /^\[([\s\S]*?)\]: \[([\s\S]*?)\]\r?$/gm
+
+function parseProperties(text: string): types.PlainObj<string> {
+  const properties: types.PlainObj<string> = {}
+  let match: RegExpExecArray | null
+  RE_KEYVAL.lastIndex = 0
+  while ((match = RE_KEYVAL.exec(text))) {
+    properties[match[1]] = match[2]
+  }
+  return properties
+}
+
 /**
  * 单台设备的完整信息。会在设备刚接入、属性缓存过期或手动刷新时调用，
  * 因此保持"单台失败只影响单台"，由调用方决定降级策略。
+ *
+ * 属性读取走 shell()（带超时 + socket.destroy），不再用 adbkit 的
+ * getProperties()：后者每次新建的连接不主动关闭，设备异常时会泄漏 socket。
  */
-export async function getDeviceInfo(
-  client: Client,
-  device: Device
-): Promise<IDevice> {
+export async function getDeviceInfo(device: Device): Promise<IDevice> {
   const info = createDeviceInfo(device)
 
   const platform = await getDevicePlatform(device.id)
@@ -93,14 +107,15 @@ export async function getDeviceInfo(
     return info
   }
 
-  const properties = await client.getDevice(device.id).getProperties()
-  let name = `${properties['ro.product.manufacturer']} ${properties['ro.product.model']}`
+  const raw = await shell(device.id, 'getprop', 10 * 1000)
+  const properties = parseProperties(raw)
+  let name = `${properties['ro.product.manufacturer'] || ''} ${properties['ro.product.model'] || ''}`.trim()
   const marketName = getMarketName(properties)
   if (marketName) {
     name = marketName
   }
 
-  info.name = name
+  info.name = name || device.id
   info.serialno = properties['ro.serialno'] || ''
   info.androidVersion = properties['ro.build.version.release'] || ''
   info.sdkVersion = properties['ro.build.version.sdk'] || ''

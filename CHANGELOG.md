@@ -1,3 +1,10 @@
+## v2.2.1 (11 Dec 2026)
+
+* fix: device-list reconciliation no longer leaks one TCP connection to the local adb server every 5 seconds; `adb devices` now runs in a short-lived child process, so its socket is reclaimed when the process exits instead of accumulating in `Bound`/`CLOSE_WAIT` and exhausting the Windows ephemeral port pool
+* fix: device details are read with the timeout-guarded shell path instead of adbkit `getProperties()`, whose connection was never explicitly closed; hung queries are now destroyed on timeout
+* fix: a periodic safety net reclaims idle adb sockets that the peer already closed, without touching healthy streaming connections such as screencast and logcat
+* fix: a long-running AYA session with MCP enabled no longer starves Chrome of ephemeral ports (`ERR_NO_BUFFER_SPACE` / `WSAENOBUFS`); exiting AYA is no longer required to recover the network
+
 ## v2.2.0 (2 Dec 2026)
 
 * feat: the device list refreshes itself: adb track-devices events plus a lightweight reconciliation (5s while any window is visible, 20s when everything is hidden to the tray), so unplugged or replaced devices disappear without pressing refresh
@@ -88,11 +95,6 @@
 * docs: website rebuilt with a new design system, a light glass hero and an animated Android device visual
 * chore: aya.dex rebuilt, tool count 72 -> 73
 
-## v2.2.1 (23 Oct 2026)
-
-* fix: check update failed on packaged build, read releases from github api instead of latest.yml
-* feat: pick newest release by version and ignore test tags like x.y.z.Test
-
 ## v2.1.2 (24 Oct 2026)
 
 * feat: aya_batch gains a gesture step, so waking the player controls and dragging/tapping a control happen in one injected event stream instead of two round trips
@@ -108,6 +110,11 @@
 * feat: aya_gesture injects a full down/move/up event stream through UiAutomation, supports holding before dragging and dumping the tree while held
 * feat: locate failures report nearMatches, visibility and snapshot age instead of a bare NO_MATCH
 * perf: aya_wait_for ignores invisible nodes by default, waiting for a loading overlay to disappear is more reliable
+
+## v2.1.1 (23 Oct 2026)
+
+* fix: check update failed on packaged build, read releases from github api instead of latest.yml
+* feat: pick newest release by version and ignore test tags like x.y.z.Test
 
 ## v2.1.0 (23 Oct 2026)
 

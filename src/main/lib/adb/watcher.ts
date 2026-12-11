@@ -7,7 +7,7 @@ import sleep from 'licia/sleep'
 import trim from 'licia/trim'
 import { IDevice } from 'common/types'
 import * as server from './server'
-import { shell } from './base'
+import { shell, spawnAdb } from './base'
 import { getDevicePlatform } from './platform'
 import { createDeviceInfo, getDeviceInfo } from './info'
 
@@ -18,8 +18,6 @@ const FOREGROUND_INTERVAL = 5 * 1000
 const BACKGROUND_INTERVAL = 20 * 1000
 // 连续失败时的退避上限：adb server 卡死时不至于每秒重试
 const MAX_BACKOFF = 30 * 1000
-// listDevices 只是本地 socket 请求，正常几毫秒；设备半死时 adb 可能一直不返回
-const LIST_TIMEOUT = 3 * 1000
 // 设备详情缓存：平台/属性读取只在新增、变化或过期时执行
 const INFO_TTL = 5 * 60 * 1000
 const INFO_FAIL_TTL = 30 * 1000
@@ -29,6 +27,41 @@ const INFO_CONCURRENCY = 4
 const DEBOUNCE = 300
 // 设备重启后 sys.boot_completed 的等待上限
 const BOOT_WAIT_TIMEOUT = 120 * 1000
+// 悬挂 adb 连接的兜底回收间隔
+const RECLAIM_INTERVAL = 30 * 1000
+
+/**
+ * 兜底回收：清掉对端已关闭（readableEnded）但本端未 destroy 的 adb socket。
+ *
+ * 这类 socket 在 Windows 上表现为 CloseWait/Bound，是端口耗尽的直接来源。
+ * 判据只认 readableEnded，因此不会误杀投屏/日志等仍在传输的 Established
+ * 长连接（它们 readableEnded 为 false）。核心泄漏点已改用子进程/带超时的
+ * shell，这里只防御未知的 adbkit 调用路径。
+ */
+function reclaimIdleAdbSockets(): number {
+  const handles = (process as any)._getActiveHandles?.() || []
+  let reclaimed = 0
+  for (const h of handles) {
+    if (
+      h &&
+      h.remotePort === 5037 &&
+      h.readableEnded === true &&
+      h.destroyed === false &&
+      typeof h.destroy === 'function'
+    ) {
+      try {
+        h.destroy()
+        reclaimed++
+      } catch {
+        // ignore
+      }
+    }
+  }
+  if (reclaimed) {
+    logger.warn(`reclaimed ${reclaimed} idle adb socket(s)`)
+  }
+  return reclaimed
+}
 
 type Tracker = Awaited<ReturnType<Client['trackDevices']>>
 
@@ -48,6 +81,7 @@ let inFlight: Promise<IReconcileResult> | null = null
 let chain: Promise<unknown> = Promise.resolve()
 let timer: NodeJS.Timeout | null = null
 let debounceTimer: NodeJS.Timeout | null = null
+let reclaimTimer: NodeJS.Timeout | null = null
 // 连续触发时最多等这么久就必须真正刷新一次，避免被高频事件饿死
 let requestStartedAt = 0
 let failures = 0
@@ -128,7 +162,7 @@ async function resolveInfo(device: Device, force: boolean): Promise<IDevice> {
   }
 
   try {
-    const info = await getDeviceInfo(client, device)
+    const info = await getDeviceInfo(device)
     infoCache.set(device.id, { info, at: Date.now() })
     failCache.delete(device.id)
     return info
@@ -144,27 +178,39 @@ async function resolveInfo(device: Device, force: boolean): Promise<IDevice> {
   }
 }
 
-/** listDevices 加超时：adb server 半死时不能无限等，否则定时器会一直挂着 */
+/**
+ * 列出设备。
+ *
+ * 这里刻意不使用 adbkit 的 client.listDevices()：adbkit 3.x 每次调用都会
+ * 新建一条到 adb server(5037) 的 TCP 连接，命令读完后既不 end 也不 destroy
+ * 底层 socket（HostDevicesCommand 没有关闭连接）。设备离线/半死时连接会停在
+ * CloseWait/Bound 状态无法回收，而本函数由 5 秒定时器反复调用，连接只增不减，
+ * 最终吃光 Windows 动态端口池，导致浏览器报 ERR_NO_BUFFER_SPACE。
+ *
+ * 改用 spawnAdb 子进程执行 `adb devices`：子进程退出时操作系统回收其全部
+ * socket，从根上杜绝泄漏。进程里的 adb server 由该命令按需拉起。
+ */
 async function listDevices(): Promise<Device[]> {
-  if (!client) {
-    return []
+  const { stdout, stderr } = await spawnAdb(['devices'])
+  // adb 偶尔把设备列表写到 stderr，或输出为空但 adb server 正在重启；
+  // 合并两路输出解析，只有完全没有 "List of devices" 头时才当作失败。
+  const text = `${stdout}\n${stderr}`
+  if (!/List of devices attached/i.test(text)) {
+    throw new Error('adb devices failed')
   }
 
-  let timer: NodeJS.Timeout | undefined
-  try {
-    return await Promise.race([
-      client.listDevices(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new Error('adb list devices timeout'))
-        }, LIST_TIMEOUT)
-      }),
-    ])
-  } finally {
-    if (timer) {
-      clearTimeout(timer)
+  const result: Device[] = []
+  text.split(/\r?\n/).forEach((line) => {
+    const fields = trim(line).split(/\s+/)
+    if (fields.length < 2) {
+      return
     }
-  }
+    const [id, type] = fields
+    if (type === 'device' || type === 'offline' || type === 'emulator') {
+      result.push({ id, type })
+    }
+  })
+  return result
 }
 
 async function reconcile(force: boolean): Promise<IDevice[]> {
@@ -435,6 +481,16 @@ export function init(c: Client) {
 
   track()
   run(false).finally(() => scheduleNext())
+
+  // 兜底回收悬挂 adb 连接；unref 避免阻止进程退出
+  reclaimTimer = setInterval(() => {
+    if (!disposed) {
+      reclaimIdleAdbSockets()
+    }
+  }, RECLAIM_INTERVAL)
+  if (typeof reclaimTimer.unref === 'function') {
+    reclaimTimer.unref()
+  }
 }
 
 export function dispose() {
@@ -451,6 +507,12 @@ export function dispose() {
     clearTimeout(debounceTimer)
     debounceTimer = null
   }
+  if (reclaimTimer) {
+    clearInterval(reclaimTimer)
+    reclaimTimer = null
+  }
+  // 退出时清掉所有已悬挂的 adb 连接，确保端口立即释放
+  reclaimIdleAdbSockets()
   if (tracker) {
     try {
       tracker.end()

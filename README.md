@@ -12,7 +12,7 @@ AYA 是个跨平台的 Android `adb` 桌面工具（Windows / macOS / Linux）�
 - **串口调试面板**：直接收主板启动日志，按 bootloader / kernel / android 自动分段，可以按阶段和关键字过滤、暂停、存会话，波特率自动探测。
 - **Linux 工控主板支持**：带 adb 服务的 Debian / Ubuntu / Buildroot / Yocto 主板（RK3568、RK3576 等）能直接接入，平台自动识别，Android 专有功能按平台隐藏，详见下文「[Linux 工控主板支持](#linux-工控主板支持adb-直连)」。
 
-当前版本 **v2.1.6**（版本号独立于上游 AYA）。
+当前版本 **v2.2.1**（版本号独立于上游 AYA）。
 
 > 关闭设置中的 MCP 开关时，它就是原版 AYA，使用方式完全不变。
 
